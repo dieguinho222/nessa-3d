@@ -1,13 +1,89 @@
 'use strict';
 const $=id=>document.getElementById(id), euro=n=>Number(n).toLocaleString('it-IT',{style:'currency',currency:'EUR'}), num=v=>Math.max(0,Number(v)||0), date=()=>new Date().toLocaleDateString('sv-SE');
 const tabs={dashboard:'Riepilogo',product:'Calcolatore / prodotti',order:'Ordini',payment:'Pagamenti',expense:'Spese',filament:'Filamenti',recovery:'Stampante'};
-const schemas={product:[['name','Nome del prodotto o set','text',''],['spool','Prezzo filamento €/kg','number',20],['grams','Filamento usato (g, spurgo incluso)','number',100],['printHours','Ore di stampa','number',3],['printMinutes','Minuti di stampa','number',0],['machine','Stampante e corrente (€/ora)','number',.8],['minutes','Lavoro manuale (minuti)','number',15],['labor','Costo del tuo lavoro (€/ora)','number',12],['extra','Confezione e altri extra (€)','number',.5],['waste','Riserva per scarti (%)','number',10],['qty','Pezzi da vendere','number',1],['margin','Margine sul prezzo (%)','number',40]],order:[['customer','Cliente','text',''],['product','Prodotto / descrizione','text',''],['qty','Quantità','number',1],['price','Prezzo unitario €','number',0],['cost','Costo totale stimato €','number',0],['date','Data consegna','date',''],['state','Stato','select','Da fare',['Da fare','In lavorazione','Pronto','Consegnato','Annullato']]],payment:[['order','Ordine','orders',''],['amount','Importo €','number',0],['date','Data','date',''],['method','Metodo','select','Contanti',['Contanti','Bonifico','Carta','Altro']],['note','Nota (acconto / saldo)','text','']],expense:[['name','Descrizione spesa','text',''],['amount','Importo €','number',0],['date','Data','date','']],filament:[['name','Marca / colore / materiale','text',''],['grams','Peso bobina g','number',1000],['amount','Prezzo bobina €','number',20]],recovery:[['name','Descrizione accantonamento','text',''],['amount','Importo recuperato €','number',0],['date','Data','date','']]};
+const schemas={product:[['name','Nome del prodotto o set','text',''],['printHours','Ore di stampa','number',3],['printMinutes','Minuti di stampa','number',0],['machine','Stampante e corrente (€/ora)','number',.8],['minutes','Lavoro manuale (minuti)','number',15],['labor','Costo del tuo lavoro (€/ora)','number',12],['extra','Confezione e altri extra (€)','number',.5],['waste','Riserva per scarti (%)','number',10],['qty','Pezzi da vendere','number',1],['margin','Margine sul prezzo (%)','number',40]],order:[['customer','Cliente','text',''],['product','Prodotto / descrizione','text',''],['qty','Quantità','number',1],['price','Prezzo unitario €','number',0],['cost','Costo totale stimato €','number',0],['date','Data consegna','date',''],['state','Stato','select','Da fare',['Da fare','In lavorazione','Pronto','Consegnato','Annullato']]],payment:[['order','Ordine','orders',''],['amount','Importo €','number',0],['date','Data','date',''],['method','Metodo','select','Contanti',['Contanti','Bonifico','Carta','Altro']],['note','Nota (acconto / saldo)','text','']],expense:[['name','Descrizione spesa','text',''],['amount','Importo €','number',0],['date','Data','date','']],filament:[['name','Marca / colore / materiale','text',''],['grams','Peso bobina g','number',1000],['amount','Prezzo bobina €','number',20]],recovery:[['name','Descrizione accantonamento','text',''],['amount','Importo recuperato €','number',0],['date','Data','date','']]};
 let db,rows=[],tab='dashboard',edit=null,busy=false;
 const status=s=>$('status').textContent=s;
 function el(tag,txt,parent){let e=document.createElement(tag);if(txt!==undefined)e.textContent=txt;if(parent)parent.append(e);return e}
 function btn(parent,txt,fn){let b=el('button',txt,parent);b.type='button';b.onclick=fn;return b}
-function calc(d){let m=num(d.spool)*num(d.grams)/1000,h=num(d.hours)*num(d.machine),w=num(d.minutes)*num(d.labor)/60,c=(m+h)*(1+num(d.waste)/100)+w+num(d.extra),q=Math.max(1,Math.floor(num(d.qty))),p=Math.ceil(c/q/(1-Math.min(95,num(d.margin))/100)*100)/100;return {cost:c,price:p,total:p*q,profit:p*q-c}}
+function calc(d){let m=Array.isArray(d.filaments)
+  ? d.filaments.reduce((total, f) => total + num(f.pricePerKg) * num(f.grams) / 1000, 0)
+  : num(d.spool)*num(d.grams)/1000,h=num(d.hours)*num(d.machine),w=num(d.minutes)*num(d.labor)/60,c=(m+h)*(1+num(d.waste)/100)+w+num(d.extra),q=Math.max(1,Math.floor(num(d.qty))),p=Math.ceil(c/q/(1-Math.min(95,num(d.margin))/100)*100)/100;return {cost:c,price:p,total:p*q,profit:p*q-c}}
 const list=k=>rows.filter(r=>r.kind===k), sum=(rs,f)=>rs.reduce((a,r)=>a+f(r.data),0), orderTotal=d=>num(d.qty)*num(d.price), paid=id=>sum(list('payment').filter(r=>r.data.order===id),d=>num(d.amount));
+function productFilaments(form, product, update) {
+  const section = el('section', undefined, form);
+  el('h3', 'Filamenti del prodotto', section);
+  el('p', 'Scegli una bobina per ogni colore e inserisci i grammi usati, spurgo incluso.', section);
+  const container = el('div', undefined, section);
+  const stock = list('filament').filter(f => num(f.data.grams) > 0);
+  const entries = [];
+  if (!stock.length) el('p', 'Puoi aggiungere le tue bobine nella scheda Filamenti.', section);
+
+  function add(saved = {}) {
+    const row = el('div', undefined, container);
+    row.className = 'grid record';
+    const color = el('select', undefined, el('label', 'Filamento / colore', row));
+    color.required = true;
+    el('option', 'Scegli un filamento', color).value = '';
+    el('option', 'Prezzo manuale', color).value = 'manual';
+    for (const f of stock) el('option', f.data.name, color).value = f.id;
+    if (saved.id && !stock.some(f => f.id === saved.id)) {
+      el('option', (saved.name || 'Filamento salvato') + ' (non in archivio)', color).value = saved.id;
+    }
+    color.value = saved.id ?? (saved.pricePerKg !== undefined || !stock.length ? 'manual' : '');
+
+    function number(label, value) {
+      const field = el('input', undefined, el('label', label, row));
+      field.type = 'number';
+      field.min = 0;
+      field.step = 'any';
+      field.required = true;
+      field.value = value;
+      return field;
+    }
+
+    const grams = number('Grammi usati', saved.grams ?? 0);
+    const price = number('Prezzo (€/kg)', saved.pricePerKg ?? 20);
+    price.readOnly = color.value !== 'manual';
+    if (!color.value) price.value = '';
+    const read = () => ({
+      id: color.value === 'manual' ? null : color.value,
+      name: color.value === 'manual' ? 'Prezzo manuale' :
+        (stock.find(f => f.id === color.value)?.data.name || saved.name),
+      grams: num(grams.value),
+      pricePerKg: num(price.value)
+    });
+    color.onchange = () => {
+      const f = stock.find(record => record.id === color.value);
+      price.readOnly = color.value !== 'manual';
+      price.value = f ? num(f.data.amount) * 1000 / num(f.data.grams) : '';
+      update();
+    };
+    const remove = btn(row, 'Rimuovi filamento', () => {
+      entries.splice(entries.indexOf(entry), 1);
+      row.remove();
+      updateRemoveButtons();
+      update();
+    });
+    const entry = {read, remove};
+    entries.push(entry);
+    updateRemoveButtons();
+  }
+
+  function updateRemoveButtons() {
+    for (const entry of entries) entry.remove.disabled = entries.length === 1;
+  }
+
+  if (product?.filaments?.length) {
+    product.filaments.forEach(add);
+  } else if (product) {
+    add({grams: num(product.grams), pricePerKg: num(product.spool)});
+  } else {
+    add();
+  }
+  btn(section, 'Aggiungi filamento', () => { add(); update(); });
+  return () => entries.map(entry => entry.read());
+}
 function metric(p,k,v){let a=el('div',undefined,p);a.className='metric';el('small',k,a);el('strong',v,a)}
 function render(){const p=$('panel');p.replaceChildren();el('h2',tabs[tab],p);if(tab==='dashboard'){let g=el('div',undefined,p);g.className='grid';let orders=list('order').filter(r=>r.data.state!=='Annullato'),inc=sum(list('payment'),d=>num(d.amount)),exp=sum(list('expense'),d=>num(d.amount));metric(g,'Incassi registrati',euro(inc));metric(g,'Da incassare',euro(orders.reduce((a,r)=>a+Math.max(0,orderTotal(r.data)-paid(r.id)),0)));metric(g,'Spese registrate',euro(exp));metric(g,'Flusso di cassa',euro(inc-exp));metric(g,'Margine ordini non annullati',euro(sum(orders,d=>orderTotal(d)-num(d.cost))));metric(g,'Stampante da recuperare',euro(Math.max(0,722-sum(list('recovery'),d=>num(d.amount)))));el('p','Totali di tutto lo storico. Il flusso di cassa non equivale all’utile fiscale; il margine è stimato prima delle imposte. Recupero stampante: accantonamenti manuali, non una seconda spesa.',p);return}
 if(tab==='recovery')el('p','Investimento iniziale: 722 € (valore preimpostato). Residuo: '+euro(Math.max(0,722-sum(list('recovery'),d=>num(d.amount)))),p);
@@ -17,6 +93,7 @@ const savedPrintMinutes = Math.round(savedPrintHours * 60);
 for(let [key,label,type,def,opts] of schemas[tab]){let l=el('label',label,g),i;if(type==='select'||type==='orders'){i=el('select',undefined,l);if(type==='orders'){let o=el('option','Seleziona ordine',i);o.value='';for(let r of list('order')){let o=el('option',r.data.customer+' — '+r.data.product,i);o.value=r.id}}else for(let val of opts){let o=el('option',val,i);o.value=val}}else{i=el('input',undefined,l);i.type=type;if(type==='number'){i.min=key==='qty'?1:0;i.step=['qty','printHours','printMinutes'].includes(key)?1:'any';if(key==='printMinutes')i.max=59;if(key==='margin')i.max=95}}i.name=key;i.value=existing?.data[key]??(type==='date'?date():def);if (key === 'printHours') i.value = Math.floor(savedPrintMinutes / 60);
 if (key === 'printMinutes') i.value = savedPrintMinutes % 60;
 i.required=key!=='note'}
+const readFilaments = tab === 'product' ? productFilaments(form, existing?.data, update) : null;
 const values = () => {
   const data = Object.fromEntries(schemas[tab].map(([k,,t]) => [k,t==='number'?num(form.elements[k].value):form.elements[k].value]));
   if (tab !== 'product') return data;
@@ -24,10 +101,15 @@ const values = () => {
   const totalMinutes = printHours * 60 + printMinutes;
   // Keep the original duration when editing a product saved with fractional minutes.
   product.hours = totalMinutes === savedPrintMinutes ? savedPrintHours : totalMinutes / 60;
+  product.filaments = readFilaments();
   return product;
 };
 let preview=el('p','',form);function update(){if(tab==='product'){let c=calc(values());preview.textContent=`Costo totale: ${euro(c.cost)} · Prezzo per pezzo: ${euro(c.price)} · Incasso totale: ${euro(c.total)} · Margine: ${euro(c.profit)}`}else if(tab==='order')preview.textContent='Totale ordine: '+euro(orderTotal(values()));else if(tab==='filament'){let d=values();preview.textContent=d.grams?'Costo al kg: '+euro(d.amount*1000/d.grams):''}}form.oninput=update;update();let save=el('button',edit?'Salva modifiche':'Salva online',form);save.type='submit';btn(form,'Nuovo',()=>{edit=null;render()});form.onsubmit=async e=>{e.preventDefault();if(busy)return;let d=values(),k=tab,id=edit;if(k==='payment'){let ord=list('order').find(r=>r.id===d.order);if(!ord||d.amount<=0){status('Seleziona un ordine e un importo positivo.');return}}await mutation(()=>id?db.from('nessa_public_records').update({data:d}).eq('id',id):db.from('nessa_public_records').insert({kind:k,data:d}));};
-el('h3','Archivio',p);for(let r of list(tab)){let a=el('div',undefined,p);a.className='record';let d=r.data;let t=tab==='product'?d.name+' — '+euro(calc(d).price)+' / pezzo':tab==='order'?d.customer+' — '+d.product+' · '+d.state+' · Totale '+euro(orderTotal(d))+' · Pagato '+euro(paid(r.id))+' · Residuo '+euro(Math.max(0,orderTotal(d)-paid(r.id))):tab==='payment'?(list('order').find(x=>x.id===d.order)?.data.customer||'Ordine non trovato')+' — '+euro(d.amount)+' · '+d.date+' · '+d.method+' '+d.note:d.name+' — '+euro(d.amount)+(d.date?' · '+d.date:'');el('strong',t,a);el('br',undefined,a);btn(a,'Modifica',()=>{edit=r.id;render();p.scrollIntoView()});if(tab==='product')btn(a,'Crea ordine',()=>{tab='order';edit=null;render();let f=p.querySelector('form'),c=calc(d);f.elements.product.value=d.name;f.elements.qty.value=d.qty;f.elements.price.value=c.price;f.elements.cost.value=c.cost;f.dispatchEvent(new Event('input'))});btn(a,'Elimina',async()=>{if(r.kind==='order'&&list('payment').some(x=>x.data.order===r.id)){status('Elimina prima i pagamenti associati.');return}if(confirm('Eliminare definitivamente?'))await mutation(()=>db.from('nessa_public_records').delete().eq('id',r.id))})}if(!list(tab).length)el('p','Nessun dato registrato.',p)}
+el('h3','Archivio',p);for(let r of list(tab)){let a=el('div',undefined,p);a.className='record';let d=r.data;let t=tab==='product'?d.name+' — '+euro(calc(d).price)+' / pezzo':tab==='order'?d.customer+' — '+d.product+' · '+d.state+' · Totale '+euro(orderTotal(d))+' · Pagato '+euro(paid(r.id))+' · Residuo '+euro(Math.max(0,orderTotal(d)-paid(r.id))):tab==='payment'?(list('order').find(x=>x.id===d.order)?.data.customer||'Ordine non trovato')+' — '+euro(d.amount)+' · '+d.date+' · '+d.method+' '+d.note:d.name+' — '+euro(d.amount)+(d.date?' · '+d.date:'');el('strong',t,a);if (tab === 'product' && d.filaments?.length) {
+  const details = d.filaments.map(f => (f.name || 'Filamento') + ' · ' + num(f.grams).toLocaleString('it-IT') + ' g · ' + euro(f.pricePerKg) + '/kg');
+  el('p', details.join(' / '), a);
+}
+el('br',undefined,a);btn(a,'Modifica',()=>{edit=r.id;render();p.scrollIntoView()});if(tab==='product')btn(a,'Crea ordine',()=>{tab='order';edit=null;render();let f=p.querySelector('form'),c=calc(d);f.elements.product.value=d.name;f.elements.qty.value=d.qty;f.elements.price.value=c.price;f.elements.cost.value=c.cost;f.dispatchEvent(new Event('input'))});btn(a,'Elimina',async()=>{if(r.kind==='order'&&list('payment').some(x=>x.data.order===r.id)){status('Elimina prima i pagamenti associati.');return}if(confirm('Eliminare definitivamente?'))await mutation(()=>db.from('nessa_public_records').delete().eq('id',r.id))})}if(!list(tab).length)el('p','Nessun dato registrato.',p)}
 async function load(){let result=[],from=0;while(true){let {data,error}=await db.from('nessa_public_records').select('*').order('created_at',{ascending:false}).order('id').range(from,from+499);if(error)throw error;result.push(...data);if(data.length<500)break;from+=500}rows=result;render();status('Dati online aggiornati · '+new Date().toLocaleTimeString('it-IT'))}
 async function mutation(fn){if(busy)return;busy=true;try{let {error}=await fn();if(error)throw error;edit=null;await load()}catch(e){status('Errore: '+e.message)}finally{busy=false}}
 async function refresh(){if(busy||!db)return;try{await load()}catch(e){status('Sincronizzazione non riuscita: '+e.message)}}
